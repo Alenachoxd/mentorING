@@ -19,9 +19,11 @@ export function getLevelInfo(xp) {
   const isMaxLevel = current.level === LEVELS[LEVELS.length - 1].level;
   const span = current.maxXp - current.minXp;
   const currentLevelXp = safeXp - current.minXp;
-  const progressPercent = isMaxLevel
-    ? Math.min(100, Math.round((currentLevelXp / span) * 100))
-    : Math.min(100, Math.max(0, Math.round((currentLevelXp / span) * 100)));
+  // floor (not round) so 599/600 never shows "100%" while still at Nivel 3
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, Math.floor((currentLevelXp / span) * 100))
+  );
   const xpToNext = isMaxLevel ? 0 : Math.max(0, current.maxXp - safeXp);
 
   return {
@@ -35,6 +37,16 @@ export function getLevelInfo(xp) {
     xpToNext,
     isMaxLevel,
   };
+}
+
+let idCounter = 0;
+
+// Collision-safe IDs (Date.now() alone can repeat within the same millisecond)
+export function createId(prefix) {
+  idCounter = (idCounter + 1) % 1e6;
+  return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}${Math.random()
+    .toString(36)
+    .slice(2, 6)}`;
 }
 
 export function formatTimeNow() {

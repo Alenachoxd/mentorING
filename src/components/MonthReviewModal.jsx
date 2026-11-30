@@ -24,11 +24,16 @@ export default function MonthReviewModal({
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') onClose();
     };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !monthHistory) return null;
 
   const levelInfo = getLevelInfo(xp);
 
@@ -69,7 +74,7 @@ export default function MonthReviewModal({
       onClick={onClose}
     >
       <div
-        className="animate-xp-pop relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl"
+        className="animate-xp-pop relative max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Wrapped Gradient Banner */}

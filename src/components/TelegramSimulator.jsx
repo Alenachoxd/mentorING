@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BellRing,
   Bot,
@@ -8,6 +8,22 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+
+const DESKTOP_QUERY = '(min-width: 1024px)';
+
+function useIsDesktop() {
+  const [isDesktop, setIsDesktop] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(DESKTOP_QUERY).matches
+  );
+  useEffect(() => {
+    const mq = window.matchMedia(DESKTOP_QUERY);
+    const handleChange = (e) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
+  return isDesktop;
+}
 
 export default function TelegramSimulator({
   messages,
@@ -20,12 +36,34 @@ export default function TelegramSimulator({
   onCloseDrawer,
 }) {
   const feedRef = useRef(null);
+  const isDesktop = useIsDesktop();
+  const showDrawer = !isDesktop && isDrawerOpen;
 
   useEffect(() => {
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [messages.length, isDrawerOpen]);
+  }, [messages.length, isDrawerOpen, isDesktop]);
+
+  // Close a stale drawer if the viewport grows to desktop
+  useEffect(() => {
+    if (isDesktop && isDrawerOpen && onCloseDrawer) onCloseDrawer();
+  }, [isDesktop, isDrawerOpen, onCloseDrawer]);
+
+  // Mobile drawer: Escape to close + lock background scroll
+  useEffect(() => {
+    if (!showDrawer) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && onCloseDrawer) onCloseDrawer();
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showDrawer, onCloseDrawer]);
 
   const pendingTasksCount = tasks.filter((t) => !t.completed).length;
 
@@ -104,7 +142,7 @@ export default function TelegramSimulator({
                     : 'rounded-bl-sm bg-white text-slate-800'
                 }`}
               >
-                <p className="whitespace-pre-line">{msg.text}</p>
+                <p className="whitespace-pre-line break-words">{msg.text}</p>
                 <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-slate-400">
                   <span>{msg.time}</span>
                   {isUser && <CheckCheck className="h-3 w-3 text-sky-500" />}
@@ -183,25 +221,26 @@ export default function TelegramSimulator({
     </section>
   );
 
-  return (
-    <>
-      {/* Desktop Sticky Column */}
-      <div className="hidden lg:block">{content}</div>
+  // Render the chat ONCE (a duplicated tree shared `feedRef` and broke
+  // auto-scroll, plus doubled DOM / headings).
+  if (isDesktop) return content;
 
-      {/* Mobile / Tablet Modal Drawer when triggered from Header */}
-      {isDrawerOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:items-center lg:hidden"
-          onClick={onCloseDrawer}
-        >
-          <div
-            className="w-full max-w-md"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {content}
-          </div>
-        </div>
-      )}
-    </>
+  if (!showDrawer) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Simulador de Telegram"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:items-center"
+      onClick={onCloseDrawer}
+    >
+      <div
+        className="w-full max-w-md"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {content}
+      </div>
+    </div>
   );
 }

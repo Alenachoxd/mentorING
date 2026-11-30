@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { createId } from '../utils/gamification';
 
 const NODE_WIDTH = 196;
 const NODE_HEIGHT = 86;
@@ -106,7 +107,21 @@ export default function CanvasMapView({
   useEffect(() => {
     if (!dragInfo) return;
 
+    let frame = null;
+    let pending = null;
+
+    const applyPosition = (pos) => {
+      onUpdateCanvas((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((node) =>
+          node.id === dragInfo.nodeId ? { ...node, x: pos.x, y: pos.y } : node
+        ),
+      }));
+    };
+
     const handlePointerMove = (e) => {
+      // Ignore other fingers in multi-touch
+      if (e.pointerId !== dragInfo.pointerId) return;
       const dx = e.clientX - dragInfo.startClientX;
       const dy = e.clientY - dragInfo.startClientY;
       const nextX = Math.max(
@@ -118,17 +133,23 @@ export default function CanvasMapView({
         Math.min(STAGE_HEIGHT - NODE_HEIGHT - 16, dragInfo.origY + dy)
       );
 
-      onUpdateCanvas((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((node) =>
-          node.id === dragInfo.nodeId
-            ? { ...node, x: Math.round(nextX), y: Math.round(nextY) }
-            : node
-        ),
-      }));
+      pending = { x: Math.round(nextX), y: Math.round(nextY) };
+      // Throttle state updates to one per animation frame
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        if (pending) applyPosition(pending);
+      });
     };
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (e) => {
+      if (e.pointerId !== dragInfo.pointerId) return;
+      if (frame !== null) {
+        window.cancelAnimationFrame(frame);
+        frame = null;
+      }
+      if (pending) applyPosition(pending);
+      pending = null;
       setDragInfo(null);
     };
 
@@ -136,6 +157,7 @@ export default function CanvasMapView({
     window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('pointercancel', handlePointerUp);
     return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
       window.removeEventListener('pointercancel', handlePointerUp);
@@ -146,7 +168,7 @@ export default function CanvasMapView({
     const index = nodes.length + 1;
     const offset = (nodes.length % 4) * 34;
     const newNode = {
-      id: `n-${Date.now()}`,
+      id: createId('n'),
       title: `${index}. Nueva Meta`,
       status: 'pending',
       x: Math.min(STAGE_WIDTH - NODE_WIDTH - 24, 60 + offset * 2),
@@ -210,7 +232,7 @@ export default function CanvasMapView({
           ...prev,
           edges: [
             ...prev.edges,
-            { id: `e-${Date.now()}`, from: connectFromId, to: node.id },
+            { id: createId('e'), from: connectFromId, to: node.id },
           ],
         }));
       }
@@ -223,6 +245,7 @@ export default function CanvasMapView({
       setSelectedNodeId(node.id);
       setDragInfo({
         nodeId: node.id,
+        pointerId: e.pointerId,
         startClientX: e.clientX,
         startClientY: e.clientY,
         origX: node.x,
@@ -236,7 +259,7 @@ export default function CanvasMapView({
     e.currentTarget.setPointerCapture(e.pointerId);
     const point = getStageCoords(e.clientX, e.clientY);
     setActiveStroke({
-      id: `st-${Date.now()}`,
+      id: createId('st'),
       color: strokeColor,
       points: [point],
     });
@@ -356,6 +379,8 @@ export default function CanvasMapView({
                     key={c.id}
                     type="button"
                     title={c.label}
+                    aria-label={`Color ${c.label}`}
+                    aria-pressed={strokeColor === c.value}
                     onClick={() => setStrokeColor(c.value)}
                     className={`h-4 w-4 cursor-pointer rounded-full transition ${
                       strokeColor === c.value
@@ -498,7 +523,7 @@ export default function CanvasMapView({
                     </div>
 
                     <p className="truncate font-display text-sm font-bold text-slate-900">
-                      {node.title}
+                      {node.title.trim() || 'Sin título'}
                     </p>
                   </div>
                 );
@@ -560,6 +585,8 @@ export default function CanvasMapView({
               </span>
               <input
                 type="text"
+                aria-label="Título del nodo"
+                maxLength={80}
                 value={selectedNode.title}
                 onChange={(e) =>
                   handleUpdateSelectedNode({ title: e.target.value })
@@ -605,6 +632,7 @@ export default function CanvasMapView({
                 type="button"
                 onClick={() => handleDeleteNode(selectedNode.id)}
                 title="Eliminar nodo"
+                aria-label="Eliminar nodo"
                 className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
               >
                 <Trash2 className="h-4 w-4" />
@@ -614,6 +642,7 @@ export default function CanvasMapView({
                 type="button"
                 onClick={() => setSelectedNodeId(null)}
                 title="Cerrar editor"
+                aria-label="Cerrar editor"
                 className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700"
               >
                 <X className="h-4 w-4" />

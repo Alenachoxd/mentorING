@@ -51,6 +51,8 @@ export default function DailyGoalsCard({
     if (!trimmed) return;
     onAddTask(trimmed, newType);
     setNewTitle('');
+    // Make sure the freshly added task is visible under the current filter
+    if (filter !== 'all' && filter !== newType) setFilter('all');
   };
 
   return (
@@ -117,6 +119,9 @@ export default function DailyGoalsCard({
             type="text"
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
+            aria-label="Título de la nueva misión"
+            maxLength={120}
+            enterKeyHint="done"
             placeholder="Agregar nueva misión rápida..."
             className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
           />
@@ -199,7 +204,7 @@ export default function DailyGoalsCard({
 
                 <div className="min-w-0 flex-1">
                   <p
-                    className={`text-sm leading-snug transition ${
+                    className={`text-sm leading-snug break-words transition ${
                       task.completed
                         ? 'text-slate-400 line-through'
                         : 'font-medium text-slate-800'
@@ -249,6 +254,7 @@ export default function DailyGoalsCard({
                       <button
                         type="button"
                         onClick={() => toggleExpand(task.id)}
+                        aria-expanded={Boolean(expandedTaskIds[task.id])}
                         className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 transition hover:bg-indigo-50 hover:text-indigo-700"
                       >
                         <ListChecks className="h-3 w-3" />

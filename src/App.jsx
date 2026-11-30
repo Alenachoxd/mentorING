@@ -11,7 +11,8 @@ import WeeklyMissionCard from './components/WeeklyMissionCard';
 import WeeklyTracker from './components/WeeklyTracker';
 import WorkflowBoard from './components/WorkflowBoard';
 import { STORAGE_KEY, createInitialState } from './data/initialData';
-import { formatTimeNow, getLevelInfo } from './utils/gamification';
+import { sanitizeState } from './data/sanitizeState';
+import { createId, formatTimeNow, getLevelInfo } from './utils/gamification';
 
 const TABS = [
   { id: 'missions', label: '🎯 Misiones & Bot', mobileLabel: '🎯 Misiones' },
@@ -24,18 +25,17 @@ function loadInitialState() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.tasks) || !parsed.weeklyMission) {
-      return defaults;
-    }
-    return {
-      ...defaults,
-      ...parsed,
-      canvas: parsed.canvas || defaults.canvas,
-      social: parsed.social || defaults.social,
-    };
+    return sanitizeState(JSON.parse(raw), defaults);
   } catch {
     return defaults;
+  }
+}
+
+function persistState(nextState) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
+  } catch {
+    // Ignore storage quota / private-mode errors in demo mode
   }
 }
 
@@ -46,18 +46,29 @@ export default function App() {
   const [isTelegramDrawerOpen, setIsTelegramDrawerOpen] = useState(false);
   const [isTelegramHighlighted, setIsTelegramHighlighted] = useState(false);
   const [toasts, setToasts] = useState([]);
+  const [resetKey, setResetKey] = useState(0);
   const highlightTimeoutRef = useRef(null);
+  const toastTimersRef = useRef(new Set());
+  const latestStateRef = useRef(state);
 
+  // Debounced persistence: dragging nodes / drawing fires many updates per
+  // second, serializing the whole state on each one causes jank.
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota errors in demo mode
-    }
+    latestStateRef.current = state;
+    const timer = window.setTimeout(() => persistState(state), 250);
+    return () => window.clearTimeout(timer);
   }, [state]);
 
   useEffect(() => {
+    const flush = () => persistState(latestStateRef.current);
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    const toastTimers = toastTimersRef.current;
     return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      toastTimers.forEach((t) => window.clearTimeout(t));
+      toastTimers.clear();
       if (highlightTimeoutRef.current) {
         clearTimeout(highlightTimeoutRef.current);
       }
@@ -65,11 +76,13 @@ export default function App() {
   }, []);
 
   const pushToast = (message, tone = 'success') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const id = createId('toast');
     setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(timer);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3400);
+    toastTimersRef.current.add(timer);
   };
 
   const dismissToast = (id) => {
@@ -87,6 +100,14 @@ export default function App() {
     }
   };
 
+  const handleCloseTelegramDrawer = useCallback(() => {
+    setIsTelegramDrawerOpen(false);
+  }, []);
+
+  const handleCloseMonthReview = useCallback(() => {
+    setIsMonthReviewOpen(false);
+  }, []);
+
   const handleFocusTelegram = () => {
     setActiveTab('missions');
     if (window.innerWidth < 1024) {
@@ -103,11 +124,13 @@ export default function App() {
   };
 
   const handleAddTask = (title, type) => {
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle) return;
     const xpReward = type === 'one-shot' ? 40 : 25;
     const newTask = {
-      id: `t-${Date.now()}`,
-      title,
-      type,
+      id: createId('t'),
+      title: cleanTitle,
+      type: type === 'recurrente' ? 'recurrente' : 'one-shot',
       xp: xpReward,
       completed: false,
       stage: 'in_progress',
@@ -122,20 +145,38 @@ export default function App() {
   };
 
   const handleDeleteTask = (taskId) => {
-    setState((prev) => ({
-      ...prev,
-      tasks: prev.tasks.filter((t) => t.id !== taskId),
-    }));
+    setState((prev) => {
+      const target = prev.tasks.find((t) => t.id === taskId);
+      if (!target) return prev;
+      return {
+        ...prev,
+        tasks: prev.tasks.filter((t) => t.id !== taskId),
+        // Free the source node so it can be converted again
+        canvas: target.sourceNodeId
+          ? {
+              ...prev.canvas,
+              nodes: prev.canvas.nodes.map((n) =>
+                n.id === target.sourceNodeId ? { ...n, syncedToGoal: false } : n
+              ),
+            }
+          : prev.canvas,
+      };
+    });
   };
 
   const completeTask = (taskId, source = 'web') => {
     const target = state.tasks.find((t) => t.id === taskId);
     if (!target || target.completed) return;
 
-    const nextXp = state.xp + target.xp;
     const now = formatTimeNow();
+    const userMsgId = createId('tg-u');
+    const botMsgId = createId('tg-b');
 
     setState((prev) => {
+      const current = prev.tasks.find((t) => t.id === taskId);
+      // Idempotency guard: never award XP twice for the same task
+      if (!current || current.completed) return prev;
+
       const updatedTasks = prev.tasks.map((t) =>
         t.id === taskId
           ? {
@@ -152,23 +193,23 @@ export default function App() {
         source === 'telegram'
           ? [
               {
-                id: `tg-u-${Date.now()}`,
+                id: userMsgId,
                 sender: 'user',
                 time: now,
-                text: `✅ Completar "${target.title}"`,
+                text: `✅ Completar "${current.title}"`,
               },
               {
-                id: `tg-b-${Date.now() + 1}`,
+                id: botMsgId,
                 sender: 'bot',
                 time: now,
-                text: `🔥 ¡Brutal! "${target.title}" marcada como completada en tu Dashboard (+${target.xp} XP). Tu progreso ya está al día.`,
+                text: `🔥 ¡Brutal! "${current.title}" marcada como completada en tu Dashboard (+${current.xp} XP). Tu progreso ya está al día.`,
               },
             ]
           : [];
 
       return {
         ...prev,
-        xp: prev.xp + target.xp,
+        xp: prev.xp + current.xp,
         tasks: updatedTasks,
         telegramMessages: [...prev.telegramMessages, ...extraMessages],
       };
@@ -183,27 +224,26 @@ export default function App() {
       pushToast(`+${target.xp} XP · "${target.title}" completada`);
     }
 
-    checkAndNotifyLevelUp(state.xp, nextXp);
+    checkAndNotifyLevelUp(state.xp, state.xp + target.xp);
   };
 
   const reopenTask = (taskId, nextStage = 'in_progress') => {
     const target = state.tasks.find((t) => t.id === taskId);
     if (!target || !target.completed) return;
 
-    setState((prev) => ({
-      ...prev,
-      xp: Math.max(0, prev.xp - target.xp),
-      tasks: prev.tasks.map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              completed: false,
-              stage: nextStage,
-              completedVia: undefined,
-            }
-          : t
-      ),
-    }));
+    setState((prev) => {
+      const current = prev.tasks.find((t) => t.id === taskId);
+      if (!current || !current.completed) return prev;
+      return {
+        ...prev,
+        xp: Math.max(0, prev.xp - current.xp),
+        tasks: prev.tasks.map((t) => {
+          if (t.id !== taskId) return t;
+          const { completedVia: _omit, ...rest } = t;
+          return { ...rest, completed: false, stage: nextStage };
+        }),
+      };
+    });
   };
 
   const handleToggleTask = (taskId) => {
@@ -233,7 +273,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       tasks: prev.tasks.map((t) =>
-        t.id === taskId ? { ...t, stage: nextStage } : t
+        t.id === taskId && !t.completed ? { ...t, stage: nextStage } : t
       ),
     }));
   };
@@ -243,28 +283,34 @@ export default function App() {
     if (!target || target.completed || target.snoozed) return;
 
     const now = formatTimeNow();
+    const userMsgId = createId('tg-u');
+    const botMsgId = createId('tg-b');
 
-    setState((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.id === taskId ? { ...t, snoozed: true } : t
-      ),
-      telegramMessages: [
-        ...prev.telegramMessages,
-        {
-          id: `tg-u-${Date.now()}`,
-          sender: 'user',
-          time: now,
-          text: '⏰ Posponer 1h',
-        },
-        {
-          id: `tg-b-${Date.now() + 1}`,
-          sender: 'bot',
-          time: now,
-          text: `👍 Entendido. Pospuse "${target.title}" por 1 hora y lo anoté en tus Daily Goals.`,
-        },
-      ],
-    }));
+    setState((prev) => {
+      const current = prev.tasks.find((t) => t.id === taskId);
+      if (!current || current.completed || current.snoozed) return prev;
+      return {
+        ...prev,
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId ? { ...t, snoozed: true } : t
+        ),
+        telegramMessages: [
+          ...prev.telegramMessages,
+          {
+            id: userMsgId,
+            sender: 'user',
+            time: now,
+            text: '⏰ Posponer 1h',
+          },
+          {
+            id: botMsgId,
+            sender: 'bot',
+            time: now,
+            text: `👍 Entendido. Pospuse "${current.title}" por 1 hora y lo anoté en tus Daily Goals.`,
+          },
+        ],
+      };
+    });
 
     pushToast(`⏰ "${target.title}" pospuesta 1h`, 'telegram');
   };
@@ -272,6 +318,7 @@ export default function App() {
   const handleSimulatePing = () => {
     const pendingTasks = state.tasks.filter((t) => !t.completed);
     const now = formatTimeNow();
+    const pingId = createId('tg-ping');
 
     if (pendingTasks.length === 0) {
       setState((prev) => ({
@@ -279,7 +326,7 @@ export default function App() {
         telegramMessages: [
           ...prev.telegramMessages,
           {
-            id: `tg-ping-${Date.now()}`,
+            id: pingId,
             sender: 'bot',
             time: now,
             text: '🏆 ¡Increíble! Completaste el 100% de tus misiones de hoy. Agrega una nueva tarea en Daily Goals o descansa con tu racha asegurada 🔥.',
@@ -310,7 +357,7 @@ export default function App() {
       telegramMessages: [
         ...prev.telegramMessages,
         {
-          id: `tg-ping-${Date.now()}`,
+          id: pingId,
           sender: 'bot',
           time: now,
           text: `${typeTag} (+${chosen.xp} XP):\n"${chosen.title}"\n¿La marcamos lista ahora mismo con un clic?`,
@@ -325,35 +372,46 @@ export default function App() {
   };
 
   const handleToggleMissionStep = (stepId) => {
-    const step = state.weeklyMission.steps.find((s) => s.id === stepId);
+    const mission = state.weeklyMission;
+    const step = mission.steps.find((s) => s.id === stepId);
     if (!step) return;
 
     const markingDone = !step.done;
-    const updatedSteps = state.weeklyMission.steps.map((s) =>
-      s.id === stepId ? { ...s, done: markingDone } : s
+    const allDoneNow = mission.steps.every((s) =>
+      s.id === stepId ? markingDone : s.done
     );
-    const allDoneNow = updatedSteps.every((s) => s.done);
-    const shouldAwardBonus =
-      allDoneNow && !state.weeklyMission.rewardClaimed;
-
+    const shouldAwardBonus = allDoneNow && !mission.rewardClaimed;
     const xpDelta =
-      (markingDone ? 30 : -30) +
-      (shouldAwardBonus ? state.weeklyMission.rewardXp : 0);
+      (markingDone ? 30 : -30) + (shouldAwardBonus ? mission.rewardXp : 0);
     const nextXp = Math.max(0, state.xp + xpDelta);
 
-    setState((prev) => ({
-      ...prev,
-      xp: nextXp,
-      weeklyMission: {
-        ...prev.weeklyMission,
-        rewardClaimed: prev.weeklyMission.rewardClaimed || shouldAwardBonus,
-        steps: updatedSteps,
-      },
-    }));
+    setState((prev) => {
+      const prevMission = prev.weeklyMission;
+      const prevStep = prevMission.steps.find((s) => s.id === stepId);
+      // Already toggled by a concurrent event → no double XP
+      if (!prevStep || prevStep.done === markingDone) return prev;
+
+      const steps = prevMission.steps.map((s) =>
+        s.id === stepId ? { ...s, done: markingDone } : s
+      );
+      const award = steps.every((s) => s.done) && !prevMission.rewardClaimed;
+      const delta =
+        (markingDone ? 30 : -30) + (award ? prevMission.rewardXp : 0);
+
+      return {
+        ...prev,
+        xp: Math.max(0, prev.xp + delta),
+        weeklyMission: {
+          ...prevMission,
+          rewardClaimed: prevMission.rewardClaimed || award,
+          steps,
+        },
+      };
+    });
 
     if (shouldAwardBonus) {
       pushToast(
-        `🏆 ¡Weekly Mission 5/5! +${30 + state.weeklyMission.rewardXp} XP bonus`,
+        `🏆 ¡Weekly Mission ${mission.steps.length}/${mission.steps.length}! +${30 + mission.rewardXp} XP bonus`,
         'level'
       );
     } else if (markingDone) {
@@ -387,12 +445,12 @@ export default function App() {
           const nextVotes = { ...outing.votes };
 
           if (prevVote) {
-            nextVotes[prevVote] = Math.max(0, nextVotes[prevVote] - 1);
+            nextVotes[prevVote] = Math.max(0, (nextVotes[prevVote] || 0) - 1);
           }
 
           const nextUserVote = prevVote === voteKey ? null : voteKey;
           if (nextUserVote) {
-            nextVotes[nextUserVote] = nextVotes[nextUserVote] + 1;
+            nextVotes[nextUserVote] = (nextVotes[nextUserVote] || 0) + 1;
           }
 
           return {
@@ -412,61 +470,72 @@ export default function App() {
     }
 
     const earnedXp = workshop.xpPerSession || 25;
-    const nextXp = state.xp + earnedXp;
 
-    setState((prev) => ({
-      ...prev,
-      xp: prev.xp + earnedXp,
-      social: {
-        ...prev.social,
-        workshops: prev.social.workshops.map((w) =>
-          w.id === workshopId
-            ? {
-                ...w,
-                completedSessions: Math.min(
-                  w.totalSessions,
-                  w.completedSessions + 1
-                ),
-              }
-            : w
-        ),
-      },
-    }));
+    setState((prev) => {
+      const current = prev.social.workshops.find((w) => w.id === workshopId);
+      if (!current || current.completedSessions >= current.totalSessions) {
+        return prev;
+      }
+      return {
+        ...prev,
+        xp: prev.xp + earnedXp,
+        social: {
+          ...prev.social,
+          workshops: prev.social.workshops.map((w) =>
+            w.id === workshopId
+              ? {
+                  ...w,
+                  completedSessions: Math.min(
+                    w.totalSessions,
+                    w.completedSessions + 1
+                  ),
+                }
+              : w
+          ),
+        },
+      };
+    });
 
     pushToast(`+${earnedXp} XP · Sesión completada en "${workshop.title}"`);
-    checkAndNotifyLevelUp(state.xp, nextXp);
+    checkAndNotifyLevelUp(state.xp, state.xp + earnedXp);
   };
 
   const handleConvertNodeToGoal = (node) => {
-    if (!node || node.syncedToGoal) return;
+    if (!node) return;
+    // Use the live node from state (the prop may be stale)
+    const liveNode = state.canvas.nodes.find((n) => n.id === node.id);
+    if (!liveNode || liveNode.syncedToGoal) return;
 
-    const cleanTitle = node.title.trim() || 'Meta desde Mapa';
+    const cleanTitle = String(liveNode.title || '').trim() || 'Meta desde Mapa';
     const newTask = {
-      id: `t-${Date.now()}`,
+      id: createId('t'),
       title: cleanTitle,
       type: 'one-shot',
       xp: 40,
       completed: false,
       stage: 'in_progress',
       snoozed: false,
+      sourceNodeId: liveNode.id,
     };
 
-    const nextXp = state.xp + 10;
-
-    setState((prev) => ({
-      ...prev,
-      xp: prev.xp + 10,
-      tasks: [newTask, ...prev.tasks],
-      canvas: {
-        ...prev.canvas,
-        nodes: prev.canvas.nodes.map((n) =>
-          n.id === node.id ? { ...n, syncedToGoal: true } : n
-        ),
-      },
-    }));
+    setState((prev) => {
+      const current = prev.canvas.nodes.find((n) => n.id === liveNode.id);
+      if (!current || current.syncedToGoal) return prev;
+      return {
+        ...prev,
+        xp: prev.xp + 10,
+        tasks: [newTask, ...prev.tasks],
+        canvas: {
+          ...prev.canvas,
+          nodes: prev.canvas.nodes.map((n) =>
+            n.id === liveNode.id ? { ...n, syncedToGoal: true } : n
+          ),
+        },
+      };
+    });
 
     pushToast('Nodo enviado a Daily Goals (+10 XP)');
-    checkAndNotifyLevelUp(state.xp, nextXp);
+    checkAndNotifyLevelUp(state.xp, state.xp + 10);
   };
 
   const handleToggleTaskSubstep = (taskId, substepId) => {
@@ -477,20 +546,25 @@ export default function App() {
     const markingDone = !substep.done;
     const nextXp = Math.max(0, state.xp + (markingDone ? 5 : -5));
 
-    setState((prev) => ({
-      ...prev,
-      xp: nextXp,
-      tasks: prev.tasks.map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              substeps: t.substeps.map((s) =>
-                s.id === substepId ? { ...s, done: markingDone } : s
-              ),
-            }
-          : t
-      ),
-    }));
+    setState((prev) => {
+      const prevTask = prev.tasks.find((t) => t.id === taskId);
+      const prevSub = prevTask?.substeps?.find((s) => s.id === substepId);
+      if (!prevSub || prevSub.done === markingDone) return prev;
+      return {
+        ...prev,
+        xp: Math.max(0, prev.xp + (markingDone ? 5 : -5)),
+        tasks: prev.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                substeps: t.substeps.map((s) =>
+                  s.id === substepId ? { ...s, done: markingDone } : s
+                ),
+              }
+            : t
+        ),
+      };
+    });
 
     if (markingDone) {
       pushToast('+5 XP · Micro-paso completado');
@@ -501,11 +575,15 @@ export default function App() {
   const handleResetDemo = () => {
     const fresh = createInitialState();
     setState(fresh);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-    } catch {
-      // Ignore storage errors
-    }
+    persistState(fresh);
+    // Remount views so local UI state (selected node, filters, expanded
+    // substeps, drawing mode) is also cleared.
+    setResetKey((k) => k + 1);
+    setIsTelegramDrawerOpen(false);
+    setIsMonthReviewOpen(false);
+    toastTimersRef.current.forEach((t) => window.clearTimeout(t));
+    toastTimersRef.current.clear();
+    setToasts([]);
     pushToast('Datos de demo restaurados al estado inicial');
   };
 
@@ -534,6 +612,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
+                aria-pressed={isActive}
                 className={`cursor-pointer truncate rounded-xl px-2 py-2 text-center text-xs font-bold transition sm:px-4 sm:text-sm ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-xs shadow-indigo-500/20'
@@ -548,7 +627,7 @@ export default function App() {
         </div>
       </nav>
 
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
+      <main key={resetKey} className="mx-auto w-full max-w-[1440px] flex-1 px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
         {activeTab === 'missions' && (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
             {/* Column 1: Weekly Mission & Daily Goals */}
@@ -576,7 +655,7 @@ export default function App() {
             </div>
 
             {/* Column 3: Interactive Telegram Bot Simulator */}
-            <div className="lg:col-span-4">
+            <div className="lg:col-span-4 lg:self-stretch">
               {/* Mobile Quick-Launch Card for Telegram Simulator */}
               <div className="rounded-2xl border border-sky-200/90 bg-gradient-to-r from-sky-500 to-blue-600 p-4 text-white shadow-sm lg:hidden">
                 <div className="flex items-center justify-between gap-3">
@@ -609,7 +688,7 @@ export default function App() {
                 onSimulatePing={handleSimulatePing}
                 highlighted={isTelegramHighlighted}
                 isDrawerOpen={isTelegramDrawerOpen}
-                onCloseDrawer={() => setIsTelegramDrawerOpen(false)}
+                onCloseDrawer={handleCloseTelegramDrawer}
               />
             </div>
           </div>
@@ -656,7 +735,7 @@ export default function App() {
 
       <MonthReviewModal
         isOpen={isMonthReviewOpen}
-        onClose={() => setIsMonthReviewOpen(false)}
+        onClose={handleCloseMonthReview}
         tasks={state.tasks}
         weekStreak={state.weekStreak}
         xp={state.xp}
