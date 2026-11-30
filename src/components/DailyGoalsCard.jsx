@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  ListChecks,
   Plus,
   Repeat,
   Send,
@@ -12,12 +15,26 @@ import {
 export default function DailyGoalsCard({
   tasks,
   onToggleTask,
+  onToggleSubstep,
   onDeleteTask,
   onAddTask,
 }) {
   const [newTitle, setNewTitle] = useState('');
   const [newType, setNewType] = useState('one-shot');
   const [filter, setFilter] = useState('all');
+  const [expandedTaskIds, setExpandedTaskIds] = useState(() => {
+    const firstWithSubsteps = tasks.find(
+      (t) => Array.isArray(t.substeps) && t.substeps.length > 0 && !t.completed
+    );
+    return firstWithSubsteps ? { [firstWithSubsteps.id]: true } : {};
+  });
+
+  const toggleExpand = (taskId) => {
+    setExpandedTaskIds((prev) => ({
+      ...prev,
+      [taskId]: !prev[taskId],
+    }));
+  };
 
   const completedCount = tasks.filter((t) => t.completed).length;
   const recurrenteCount = tasks.filter((t) => t.type === 'recurrente').length;
@@ -227,7 +244,68 @@ export default function DailyGoalsCard({
                         vía Telegram
                       </span>
                     )}
+
+                    {Array.isArray(task.substeps) && task.substeps.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpand(task.id)}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 transition hover:bg-indigo-50 hover:text-indigo-700"
+                      >
+                        <ListChecks className="h-3 w-3" />
+                        <span>
+                          Paso a paso{' '}
+                          {task.substeps.filter((s) => s.done).length}/
+                          {task.substeps.length}
+                        </span>
+                        {expandedTaskIds[task.id] ? (
+                          <ChevronUp className="h-3 w-3" />
+                        ) : (
+                          <ChevronDown className="h-3 w-3" />
+                        )}
+                      </button>
+                    )}
                   </div>
+
+                  {/* Expandable Micro-steps Checklist */}
+                  {Array.isArray(task.substeps) &&
+                    task.substeps.length > 0 &&
+                    expandedTaskIds[task.id] && (
+                      <ul className="mt-2.5 space-y-1 border-l-2 border-indigo-100 pl-2.5">
+                        {task.substeps.map((sub) => (
+                          <li key={sub.id}>
+                            <button
+                              type="button"
+                              onClick={() => onToggleSubstep(task.id, sub.id)}
+                              className="group/sub flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition hover:bg-slate-50"
+                            >
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                                  sub.done
+                                    ? 'border-emerald-500 bg-emerald-500 text-white'
+                                    : 'border-slate-300 bg-white text-transparent group-hover/sub:border-indigo-400'
+                                }`}
+                              >
+                                <Check className="h-2.5 w-2.5 stroke-[3]" />
+                              </span>
+                              <span
+                                className={`flex-1 ${
+                                  sub.done
+                                    ? 'text-slate-400 line-through'
+                                    : 'font-medium text-slate-700'
+                                }`}
+                              >
+                                {sub.label}
+                              </span>
+                              {!sub.done && (
+                                <span className="text-[10px] font-semibold text-indigo-500 opacity-0 transition group-hover/sub:opacity-100">
+                                  +5 XP
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                 </div>
 
                 <button

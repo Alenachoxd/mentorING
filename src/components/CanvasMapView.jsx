@@ -74,7 +74,11 @@ function pointsToSvgPath(points) {
     .join(' ');
 }
 
-export default function CanvasMapView({ canvas, onUpdateCanvas }) {
+export default function CanvasMapView({
+  canvas,
+  onUpdateCanvas,
+  onConvertNodeToGoal,
+}) {
   const [mode, setMode] = useState('select'); // 'select' | 'draw' | 'connect'
   const [selectedNodeId, setSelectedNodeId] = useState('n-3');
   const [connectFromId, setConnectFromId] = useState(null);
@@ -147,6 +151,7 @@ export default function CanvasMapView({ canvas, onUpdateCanvas }) {
       status: 'pending',
       x: Math.min(STAGE_WIDTH - NODE_WIDTH - 24, 60 + offset * 2),
       y: 280 + (nodes.length % 2) * 38,
+      syncedToGoal: false,
     };
 
     onUpdateCanvas((prev) => ({
@@ -470,14 +475,24 @@ export default function CanvasMapView({ canvas, onUpdateCanvas }) {
                           : `${cfg.borderClass} hover:shadow-md`
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${cfg.badgeClass}`}
-                      >
-                        <StatusIcon className={`h-3 w-3 ${cfg.iconClass}`} />
-                        {cfg.label}
-                      </span>
-                      <span className="text-[10px] font-medium text-slate-300">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-1">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${cfg.badgeClass}`}
+                        >
+                          <StatusIcon className={`h-3 w-3 ${cfg.iconClass}`} />
+                          {cfg.label}
+                        </span>
+                        {node.syncedToGoal && (
+                          <span
+                            title="Sincronizado en Daily Goals"
+                            className="inline-flex items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold text-sky-700"
+                          >
+                            ✓ Goal
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-[10px] font-medium text-slate-300">
                         ⋮⋮
                       </span>
                     </div>
@@ -570,7 +585,22 @@ export default function CanvasMapView({ canvas, onUpdateCanvas }) {
               ))}
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedNode.syncedToGoal ? (
+                <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>✓ Enviado a Daily Goals</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onConvertNodeToGoal(selectedNode)}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:brightness-105 active:scale-[0.98]"
+                >
+                  <span>🚀 Convertir en Daily Goal</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => handleDeleteNode(selectedNode.id)}

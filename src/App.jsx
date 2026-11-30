@@ -14,9 +14,9 @@ import { STORAGE_KEY, createInitialState } from './data/initialData';
 import { formatTimeNow, getLevelInfo } from './utils/gamification';
 
 const TABS = [
-  { id: 'missions', label: '🎯 Misiones & Bot' },
-  { id: 'canvas', label: '🗺️ Mapa & Dibujo' },
-  { id: 'social', label: '🤝 Salidas & Talleres' },
+  { id: 'missions', label: '🎯 Misiones & Bot', mobileLabel: '🎯 Misiones' },
+  { id: 'canvas', label: '🗺️ Mapa & Dibujo', mobileLabel: '🗺️ Mapa' },
+  { id: 'social', label: '🤝 Salidas & Talleres', mobileLabel: '🤝 Talleres' },
 ];
 
 function loadInitialState() {
@@ -437,6 +437,67 @@ export default function App() {
     checkAndNotifyLevelUp(state.xp, nextXp);
   };
 
+  const handleConvertNodeToGoal = (node) => {
+    if (!node || node.syncedToGoal) return;
+
+    const cleanTitle = node.title.trim() || 'Meta desde Mapa';
+    const newTask = {
+      id: `t-${Date.now()}`,
+      title: cleanTitle,
+      type: 'one-shot',
+      xp: 40,
+      completed: false,
+      stage: 'in_progress',
+      snoozed: false,
+    };
+
+    const nextXp = state.xp + 10;
+
+    setState((prev) => ({
+      ...prev,
+      xp: prev.xp + 10,
+      tasks: [newTask, ...prev.tasks],
+      canvas: {
+        ...prev.canvas,
+        nodes: prev.canvas.nodes.map((n) =>
+          n.id === node.id ? { ...n, syncedToGoal: true } : n
+        ),
+      },
+    }));
+
+    pushToast('Nodo enviado a Daily Goals (+10 XP)');
+    checkAndNotifyLevelUp(state.xp, nextXp);
+  };
+
+  const handleToggleTaskSubstep = (taskId, substepId) => {
+    const task = state.tasks.find((t) => t.id === taskId);
+    const substep = task?.substeps?.find((s) => s.id === substepId);
+    if (!task || !substep) return;
+
+    const markingDone = !substep.done;
+    const nextXp = Math.max(0, state.xp + (markingDone ? 5 : -5));
+
+    setState((prev) => ({
+      ...prev,
+      xp: nextXp,
+      tasks: prev.tasks.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              substeps: t.substeps.map((s) =>
+                s.id === substepId ? { ...s, done: markingDone } : s
+              ),
+            }
+          : t
+      ),
+    }));
+
+    if (markingDone) {
+      pushToast('+5 XP · Micro-paso completado');
+      checkAndNotifyLevelUp(state.xp, nextXp);
+    }
+  };
+
   const handleResetDemo = () => {
     const fresh = createInitialState();
     setState(fresh);
@@ -465,7 +526,7 @@ export default function App() {
         aria-label="Vistas principales"
         className="border-b border-slate-200/80 bg-white/75 backdrop-blur-xs"
       >
-        <div className="mx-auto flex max-w-[1440px] items-center gap-1.5 overflow-x-auto px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="mx-auto grid max-w-[1440px] grid-cols-3 gap-1.5 px-3.5 py-2.5 sm:flex sm:items-center sm:px-6 lg:px-8">
           {TABS.map((tab) => {
             const isActive = activeTab === tab.id;
             return (
@@ -473,13 +534,14 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`shrink-0 cursor-pointer rounded-xl px-4 py-2 text-xs font-bold transition sm:text-sm ${
+                className={`cursor-pointer truncate rounded-xl px-2 py-2 text-center text-xs font-bold transition sm:px-4 sm:text-sm ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-xs shadow-indigo-500/20'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                {tab.label}
+                <span className="sm:hidden">{tab.mobileLabel}</span>
+                <span className="hidden sm:inline">{tab.label}</span>
               </button>
             );
           })}
@@ -498,6 +560,7 @@ export default function App() {
               <DailyGoalsCard
                 tasks={state.tasks}
                 onToggleTask={handleToggleTask}
+                onToggleSubstep={handleToggleTaskSubstep}
                 onDeleteTask={handleDeleteTask}
                 onAddTask={handleAddTask}
               />
@@ -556,6 +619,7 @@ export default function App() {
           <CanvasMapView
             canvas={state.canvas}
             onUpdateCanvas={handleUpdateCanvas}
+            onConvertNodeToGoal={handleConvertNodeToGoal}
           />
         )}
 

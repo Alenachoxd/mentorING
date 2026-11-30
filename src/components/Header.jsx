@@ -27,20 +27,20 @@ export default function Header({
                 Beta Demo
               </span>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="hidden text-xs text-slate-500 sm:block">
               Misiones diarias · Sync cero fricción
             </p>
           </div>
         </div>
 
         {/* Center Gamification Indicators */}
-        <div className="order-3 flex w-full flex-wrap items-center gap-2.5 pt-1 lg:order-2 lg:w-auto lg:pt-0">
+        <div className="order-3 flex w-full flex-wrap items-center gap-2 pt-1 sm:gap-2.5 lg:order-2 lg:w-auto lg:pt-0">
           {/* Week-Streak Pill */}
           <div
-            className="flex items-center gap-2 rounded-2xl border border-orange-200/90 bg-gradient-to-r from-orange-50 to-amber-50 px-3.5 py-2 shadow-xs"
+            className="flex w-full items-center gap-2 rounded-2xl border border-orange-200/90 bg-gradient-to-r from-orange-50 to-amber-50 px-3 py-2 shadow-xs sm:w-auto sm:px-3.5"
             title="Racha semanal activa"
           >
-            <Flame className="animate-flame h-5 w-5 fill-orange-500 text-orange-600" />
+            <Flame className="animate-flame h-5 w-5 shrink-0 fill-orange-500 text-orange-600" />
             <div className="leading-tight">
               <div className="font-display text-sm font-bold text-orange-950">
                 {weekStreak} semanas en racha
@@ -52,7 +52,7 @@ export default function Header({
           </div>
 
           {/* XP & Level Bar */}
-          <div className="flex min-w-[235px] flex-1 items-center gap-3 rounded-2xl border border-slate-200/90 bg-slate-50/90 px-3.5 py-2 sm:flex-initial">
+          <div className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl border border-slate-200/90 bg-slate-50/90 px-3 py-2 sm:min-w-[235px] sm:flex-initial sm:px-3.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-600 font-display text-xs font-extrabold text-white shadow-xs">
               N{levelInfo.level}
             </div>
@@ -84,14 +84,15 @@ export default function Header({
         </div>
 
         {/* Actions */}
-        <div className="order-2 flex items-center gap-2 lg:order-3">
+        <div className="order-2 flex items-center gap-1.5 sm:gap-2 lg:order-3">
           <button
             type="button"
             onClick={onOpenMonthReview}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-indigo-200 hover:bg-indigo-50/60 hover:text-indigo-700 sm:text-sm"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 shadow-xs transition hover:border-indigo-200 hover:bg-indigo-50/60 hover:text-indigo-700 sm:px-3 sm:text-sm"
           >
             <BarChart3 className="h-4 w-4 text-indigo-500" />
-            <span>Month Review</span>
+            <span className="hidden sm:inline">Month Review</span>
+            <span className="sm:hidden">Review</span>
             <Sparkles className="hidden h-3.5 w-3.5 text-amber-500 sm:inline" />
           </button>
 
